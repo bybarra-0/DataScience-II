@@ -14,7 +14,7 @@ from sklearn.metrics import confusion_matrix
 import matplotlib.pyplot as plt
 import seaborn as sns
 
-from config import SEED, CLASS_NAMES, RESULTS_PATH, PROJECT_ROOT
+from config import SEED, CLASS_NAMES, RESULTS_PATH, PROJECT_ROOT, CLASSICAL_CM_DIR
 from preprocess import get_classical_data
 from metrics import compute_metrics
 
@@ -117,29 +117,11 @@ def tune_model(estimator, param_grid: dict, X_train: np.ndarray, y_train: np.nda
     return grid_search.best_estimator_, grid_search.best_params_
 
 
-def is_best_model(model_name: str, balanced_accuracy: float, split_name: str = "val") -> bool:
-    # Check central results log to determine if this configuration achieves peak balanced accuracy
-    if not RESULTS_PATH.exists():
-        return True
-    try:
-        results_df = pd.read_csv(RESULTS_PATH)
-        history = results_df[(results_df["model_name"] == model_name) & (results_df["module"] == "B")]
-        if split_name == "test":
-            history = history[history["config"].astype(str).str.startswith("test_")]
-        else:
-            history = history[~history["config"].astype(str).str.startswith("test_")]
-        if history.empty:
-            return True
-        return balanced_accuracy >= history["balanced_accuracy"].max()
-    except Exception:
-        return True
-
-
-def export_confusion_matrix(y_true, y_pred, model_name: str, output_path: Path = None, title_suffix: str = ""):
+def export_confusion_matrix(y_true, y_pred, model_name: str, output_path: Path = None, title_suffix: str = "", split_name: str = "val"):
     if output_path is None:
-        output_dir = PROJECT_ROOT / "figures"
-        output_dir.mkdir(parents=True, exist_ok=True)
-        output_path = output_dir / f"cm_{model_name.lower().replace(' ', '_')}.png"
+        output_path = CLASSICAL_CM_DIR / split_name / f"cm_{model_name.lower().replace(' ', '_')}.png"
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
 
     labels = CLASS_NAMES if CLASS_NAMES is not None else np.unique(y_true)
     cm = confusion_matrix(y_true, y_pred, labels=labels)
@@ -213,9 +195,7 @@ if __name__ == "__main__":
 
     for model_key in models_to_run:
         display_name, build_fn = model_registry[model_key]
-        print(f"\n==========================================")
         print(f" Running {display_name} (Tuning: {args.tune}, Split: {eval_split})")
-        print(f"==========================================")
 
         start_time = time.time()
 
@@ -250,16 +230,6 @@ if __name__ == "__main__":
             y_eval,
             eval_predictions,
             model_name=f"{display_name}_{matrix_suffix}",
-            title_suffix=title_tag
+            title_suffix=title_tag,
+            split_name=eval_split
         )
-
-        # Automatically export canonical heatmap for the best model per architecture
-        if is_best_model(display_name, logged_record["balanced_accuracy"], split_name=eval_split):
-            canonical_name = f"{display_name}_test" if eval_split == "test" else display_name
-            canonical_title = f"Test Best - {config_suffix.capitalize()}" if eval_split == "test" else f"Best - {config_suffix.capitalize()}"
-            export_confusion_matrix(
-                y_eval,
-                eval_predictions,
-                model_name=canonical_name,
-                title_suffix=canonical_title
-            )

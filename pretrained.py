@@ -31,7 +31,7 @@ if __name__ == "__main__":
     parser.add_argument("--lr", type=float, default=1e-4, help="Fine-tuning learning rate")
     parser.add_argument("--freeze-backbone", action="store_true", help="Freeze convolutional feature extractor")
     parser.add_argument("--eval-split", type = str, default= None, choices= ["val", "test"])
-    parser.add_argument("--plot-cm", action="store_true", default=True, help="Export confusion matrix heatmaps to figures/")
+    parser.add_argument("--plot-cm", action="store_true", default=True, help="Export confusion matrix heatmaps to figures/deep/confusion_matrices/")
     parser.add_argument("--no-cm", dest="plot_cm", action="store_false", help="Disable confusion matrix heatmap export")
     args = parser.parse_args()
 

@@ -17,7 +17,7 @@ class_names = getattr(config, "class_names".upper())
 label_to_idx = getattr(config, "label_to_idx".upper())
 image_size = getattr(config, "image_size".upper())
 seed = getattr(config, "seed".upper())
-figures_dir = project_root / "figures"
+figures_dir = getattr(config, "data_figures_dir".upper())
 
 
 # 1: Data Ingestion, Path Mapping, and Metadata Cleaning
@@ -388,7 +388,7 @@ def dummy_batch(batch_size: int = 32, modality: str = "deep"):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Module A: Preprocessing and Visualization")
-    parser.add_argument("--figures", action="store_true", help="Generate figures in figures/")
+    parser.add_argument("--figures", action="store_true", help="Generate figures in figures/data/")
     parser.add_argument("--benchmark", action="store_true", help="Execute resize strategy benchmark")
     parser.add_argument("--features", action="store_true", help="Extract and cache classical PCA features for all splits")
     args = parser.parse_args()

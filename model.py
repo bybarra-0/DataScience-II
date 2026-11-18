@@ -11,7 +11,7 @@ import torch.nn as nn
 import torch.optim as optim
 from torch.utils.data import DataLoader
 
-from config import SEED, NUM_CLASSES, INPUT_SHAPE, RESULTS_PATH, PROJECT_ROOT, CLASS_NAMES, seed_everything
+from config import SEED, NUM_CLASSES, INPUT_SHAPE, RESULTS_PATH, PROJECT_ROOT, CLASS_NAMES, seed_everything, DEEP_CM_DIR, DEEP_CURVES_DIR, PREDICTIONS_DIR
 from data import get_class_weights
 from preprocess import get_deep_loader
 from metrics import compute_metrics
@@ -65,7 +65,7 @@ def conv_layout(in_channels, out_channels): #defines the layout of the convoluti
 class CustomCNN(nn.Module):
     def __init__(self, num_classes: int = NUM_CLASSES):
         super().__init__()
-        # TODO: Define convolutional feature extractor and fully connected classification head
+        # Define convolutional feature extractor and fully connected classification head
         self.features = nn.Sequential(
             conv_layout(3, 32), #passes onto the conv_layout function the number of input channels (3 for RGB images) and the number of output channels (32)
             conv_layout(32, 64),
@@ -95,7 +95,7 @@ class CustomCNN(nn.Module):
         return x # calls functions
 
 def train_one_epoch(model: nn.Module, loader: DataLoader, criterion: nn.Module, optimizer: optim.Optimizer, device: torch.device) -> float:
-    # TODO: Iterate over mini-batches, execute forward pass, backpropagation, and optimizer step
+    # Iterate over mini-batches, execute forward pass, backpropagation, and optimizer step
     model.train() #put into training mode
     Closs = 0
     totalsample = 0
@@ -166,7 +166,7 @@ def evaluate(model: nn.Module, loader: DataLoader, criterion: nn.Module, device:
 def plot_training_curves(train_losses: list, val_losses: list, val_accs: list, output_path: Path = None):
     #send over to figure
     if output_path is None:
-        output_path = PROJECT_ROOT / "figures" / "Training_Loop.png" #should make a file where this info is stored
+        output_path = DEEP_CURVES_DIR / "Training_Loop.png" #should make a file where this info is stored
     output_path = Path(output_path) #update path
 
     plt.figure(figsize = (10,4))
@@ -254,7 +254,7 @@ def export_deep_confusion_matrix(y_true, y_pred, model_name: str, config_desc: s
     plt.tight_layout()
 
     if output_path is None:
-        output_dir = PROJECT_ROOT / "figures"
+        output_dir = DEEP_CM_DIR
         output_dir.mkdir(parents=True, exist_ok=True)
         clean_model = model_name.lower().replace(" ", "_")
         split_tag = f"_{split_name}" if split_name else ""
@@ -334,8 +334,16 @@ def train_and_evaluate(
             break
     #set save picture to not delete each other
     clean_name = model_name.lower().replace(" ", "_")
-    curve_tag = "_frozen" if "frozen" in config_desc else ""
-    newpathing = PROJECT_ROOT / "figures" / f"training_curves_{clean_name}{curve_tag}.png"
+    # Test "unfrozen" first because it contains "frozen" as a substring, "unfrozed" is a legacy checkpoint spelling
+    if "unfrozen" in config_desc or "unfrozed" in config_desc:
+        curve_tag = "_unfrozen"
+    elif "frozen" in config_desc:
+        curve_tag = "_frozen"
+    elif "cosine" in config_desc:
+        curve_tag = "_cosine"
+    else:
+        curve_tag = ""
+    newpathing = DEEP_CURVES_DIR / f"training_curves_{clean_name}{curve_tag}.png"
     plot_training_curves(trainingLoss, validationLoss, validationaccuracy, newpathing) #plotting that performance 
 
     total_runtime_s = round(time.time() - start_time, 3)
@@ -383,22 +391,21 @@ def evaluation_checkpoint(model: nn.Module, model_name: str, config_desc: str, l
         caught = y_pred[in_class] == c
         print(" ", CLASS_NAMES[c], "recall", round(caught.mean(),3), "out_of", in_class.sum())
 
-    savepath = PROJECT_ROOT / "figures" / (model_name + "_" + config_desc + "_" + split_name + "_preds.npz") # to make matrix later
+    savepath = PREDICTIONS_DIR / (model_name + "_" + config_desc + "_" + split_name + "_preds.npz") # to make matrix later
+    savepath.parent.mkdir(parents=True, exist_ok=True)
     np.savez(savepath, y_true = y_true, y_pred = y_pred)
 
     if plot_cm:
         clean_name = model_name.lower().replace(" ", "_")
-        frozen_tag = "_frozen" if "frozen" in config_desc else ""
-        canonical_cm_path = PROJECT_ROOT / "figures" / f"cm_{clean_name}{frozen_tag}_{split_name}.png"
-        export_deep_confusion_matrix(y_true, y_pred, model_name=f"{model_name}{frozen_tag} ({split_name})", config_desc=config_desc, split_name=split_name, output_path=canonical_cm_path)
-
-        # Backwards-compatible exports matching Bryan's filenames on test split
-        if "custom" in clean_name and split_name == "test":
-            export_deep_confusion_matrix(y_true, y_pred, model_name="CustomCNN_cosine", config_desc=config_desc, split_name=split_name, output_path=PROJECT_ROOT / "figures" / "confusion_CustomCNN_cosine.png")
-        elif "efficientnet" in clean_name and split_name == "test" and "frozen" not in config_desc:
-            export_deep_confusion_matrix(y_true, y_pred, model_name="EfficientNetB0_unfrozen", config_desc=config_desc, split_name=split_name, output_path=PROJECT_ROOT / "figures" / "confusion_EfficientNetB0_unfrozen.png")
-        elif "efficientnet" in clean_name and split_name == "test" and "frozen" in config_desc:
-            export_deep_confusion_matrix(y_true, y_pred, model_name="EfficientNetB0_frozen", config_desc=config_desc, split_name=split_name, output_path=PROJECT_ROOT / "figures" / "confusion_EfficientNetB0_frozen.png")
+        # Test "unfrozen" first because it contains "frozen" as a substring, "unfrozed" is a legacy checkpoint spelling
+        if "unfrozen" in config_desc or "unfrozed" in config_desc:
+            backbone_tag = "_unfrozen"
+        elif "frozen" in config_desc:
+            backbone_tag = "_frozen"
+        else:
+            backbone_tag = ""
+        canonical_cm_path = DEEP_CM_DIR / f"cm_{clean_name}{backbone_tag}_{split_name}.png"
+        export_deep_confusion_matrix(y_true, y_pred, model_name=f"{model_name}{backbone_tag} ({split_name})", config_desc=config_desc, split_name=split_name, output_path=canonical_cm_path)
 
     split_config = f"{config_desc}_{split_name}" if not config_desc.endswith(f"_{split_name}") else config_desc
     log_deep_result(model_name, split_config, metrics, runT)
@@ -415,7 +422,7 @@ if __name__ == "__main__":
 
 #evalutate best
     parser.add_argument("--eval-split", type = str, default= None, choices= ["val", "test"])
-    parser.add_argument("--plot-cm", action="store_true", default=True, help="Export confusion matrix heatmaps to figures/")
+    parser.add_argument("--plot-cm", action="store_true", default=True, help="Export confusion matrix heatmaps to figures/deep/confusion_matrices/")
     parser.add_argument("--no-cm", dest="plot_cm", action="store_false", help="Disable confusion matrix heatmap export")
 
     args = parser.parse_args()

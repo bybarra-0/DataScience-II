@@ -12,6 +12,14 @@ METADATA_PATH = DATA_ROOT / "HAM10000_metadata.csv"
 SPLIT_DIR = PROJECT_ROOT / "splits"
 SPLIT_PATH = SPLIT_DIR / "splits.csv"
 RESULTS_PATH = PROJECT_ROOT / "results.csv"
+PREDICTIONS_DIR = PROJECT_ROOT / "results" / "predictions"
+
+# Figure export folders, kept here so every module writes to the same layout
+FIGURES_DIR = PROJECT_ROOT / "figures"
+DATA_FIGURES_DIR = FIGURES_DIR / "data"
+CLASSICAL_CM_DIR = FIGURES_DIR / "classical" / "confusion_matrices"
+DEEP_CM_DIR = FIGURES_DIR / "deep" / "confusion_matrices"
+DEEP_CURVES_DIR = FIGURES_DIR / "deep" / "training_curves"
 
 # Canonical alphabetical class order to keep confusion matrices aligned
 CLASS_NAMES = ["akiec", "bcc", "bkl", "df", "mel", "nv", "vasc"]

@@ -33,3 +33,6 @@ Thumbs.db
 desktop.ini
 .vscode/
 .idea/
+
+# Presentation video and slide decks kept local only (video exceeds GitHub's 50 MB warning size)
+docs/Presentation Recording/

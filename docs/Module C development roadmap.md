@@ -1,108 +1,151 @@
 # Module C Development Roadmap: Deep Learning Architectures
 
-Authoritative source: [readme.md](file:///d:/F2026/DS2/Main%20Branch/readme.md)  
-Module Owner: Bryan  
-Primary implementation files: [model.py](file:///d:/F2026/DS2/Main%20Branch/model.py) and [pretrained.py](file:///d:/F2026/DS2/Main%20Branch/pretrained.py)  
-Dependency flow: Shared Infrastructure -> Module A -> Module C  
+Authoritative source: [readme.md](../readme.md)  
+Implementation files: [model.py](../model.py) (Custom CNN, shared training and evaluation) and [pretrained.py](../pretrained.py) (EfficientNetB0)  
+Dependency flow: Shared infrastructure -> Module A -> Module C
 
 ---
 
-## 1. Objectives and Target Models
+## 1. Purpose and Scope
 
-Module C benchmarks convolutional neural networks against classical baselines on the imbalanced HAM10000 dataset:
+Module C measures how much convolutional neural networks improve on the classical baselines, and whether transfer learning beats training from scratch.
 
-1. Custom CNN: Built from scratch in PyTorch to establish a native deep baseline.
-2. Transfer Learning: Fine-tuned EfficientNetB0 backbone pre-trained on ImageNet.
+Models in scope:
+1. Custom CNN trained from scratch.
+2. EfficientNetB0 pretrained on ImageNet, in two transfer strategies:
+   - Frozen: only the classification head is trained.
+   - Unfrozen (fine-tuned): the whole network is trained.
 
-### Performance Goals
-- Exceed classical baseline performance across all seven diagnostic categories.
-- Achieve Balanced Multiclass Accuracy above 70 percent on held-out splits.
-- Attain sensitivity (per-class recall) above 75 percent on malignant classes (melanoma and basal cell carcinoma).
+Out of scope: data partitioning and image loading (Module A) and classical models (Module B).
 
 ---
 
-## 2. Shared Infrastructure Integration
+## 2. Dependencies
 
-All models stream batches on the fly and log results to central tracking:
+| Consumes | Purpose |
+|---|---|
+| [`get_deep_loader`](../preprocess.py) (Module A) | Batches of `(B, 3, 224, 224)` `float32` images and `(B,)` `int64` labels |
+| [`get_class_weights`](../data.py) (Module A) | Inverse-frequency class weights for the loss |
+| [config.py](../config.py) | Canonical class order, seed, results path, figure and prediction folders |
+| [`compute_metrics`](../metrics.py) | Balanced accuracy, accuracy, macro F1, per-class recall from integer predictions |
+| [`dummy_batch`](../preprocess.py) | Synthetic image batches for shape and backward-pass checks before real data is used |
 
-| Component | Source | Purpose |
+---
+
+## 3. Reference Configuration
+
+Every value below is required to reproduce the reported results.
+
+### Architectures
+
+| Model | Specification |
+|---|---|
+| Custom CNN | 4 convolutional blocks with 32, 64, 128, and 256 channels. Each block: 3x3 convolution (stride 1, padding 1), batch normalization, ReLU, 2x2 max pooling. Then global average pooling, dropout 0.3, a 128-unit fully connected layer with ReLU, dropout 0.3, and a 7-class output layer producing raw logits. |
+| EfficientNetB0 | Torchvision EfficientNetB0 with ImageNet weights (`IMAGENET1K_V1`). The final linear layer of the classifier is replaced with a 7-class layer. |
+| EfficientNetB0 frozen | Gradients disabled for all backbone (feature extractor) parameters. The classifier head is trained. |
+| EfficientNetB0 unfrozen | All parameters trained. |
+
+### Training
+
+| Setting | Custom CNN | EfficientNetB0 (both variants) |
 |---|---|---|
-| Data Streaming | [`get_deep_loader`](file:///d:/F2026/DS2/Main%20Branch/preprocess.py#L268) | Yields batches of (B, 3, 224, 224) float32 tensors and (B,) int64 targets |
-| Loss Weighting | [`get_class_weights`](file:///d:/F2026/DS2/Main%20Branch/data.py) | Generates `torch.float32` inverse-frequency weights for `nn.CrossEntropyLoss` |
-| Constants and Seeds | [config.py](file:///d:/F2026/DS2/Main%20Branch/config.py) | Canonical `CLASS_NAMES`, `NUM_CLASSES`, `INPUT_SHAPE`, and [`seed_everything`](file:///d:/F2026/DS2/Main%20Branch/config.py#L29) |
-| Unified Evaluation | [`compute_metrics`](file:///d:/F2026/DS2/Main%20Branch/metrics.py#L10) | Evaluates integer predictions converted via `torch.argmax(logits, dim=1)` |
-| Results Tracking | [`log_deep_result`](file:///d:/F2026/DS2/Main%20Branch/model.py#L19) | Appends run metrics to [results.csv](file:///d:/F2026/DS2/Main%20Branch/results.csv) under `module="C"` |
+| Optimizer | AdamW, learning rate 1e-3, weight decay 1e-2 | AdamW, learning rate 1e-4, weight decay 1e-2 |
+| Learning rate schedule | Cosine annealing over the full epoch budget, stepped once per epoch | same |
+| Epochs | 35 | 10 |
+| Batch size | 32 | 32 |
+| Loss | Cross-entropy weighted by the Module A inverse-frequency class weights | same |
+| Early stopping | Stop after 15 epochs without improvement in val balanced accuracy | same |
+| Checkpoint selection | Keep the weights with the highest val balanced accuracy | same |
+| Random seed | 67 | 67 |
 
 ---
 
-## 3. Fast Prototyping Protocol via [`dummy_batch`](file:///d:/F2026/DS2/Main%20Branch/preprocess.py#L371)
+## 4. Phases
 
-Verify neural network layer connectivity, tensor shapes, and loss backward passes in under one second without waiting for full dataset downloads:
+### Phase 1: Custom CNN Architecture
+- Objective: a from-scratch convolutional baseline.
+- Deliverable: a network matching the Custom CNN specification in section 3.
+- Acceptance criteria: a synthetic batch from `dummy_batch` produces logits of shape `(batch_size, 7)`.
 
-```python
-from preprocess import dummy_batch
+### Phase 2: Transfer Learning Models
+- Objective: test whether ImageNet features transfer to dermatoscopic images, and whether fine-tuning the backbone adds value over training the head alone.
+- Deliverables: a builder that returns the frozen or unfrozen EfficientNetB0 variant.
+- Acceptance criteria: the frozen variant trains only the head, and both variants output 7-class logits.
 
-# Generates synthetic (32, 3, 224, 224) float32 tensors and string labels
-X_dummy, y_dummy = dummy_batch(batch_size=32, modality="deep")
-```
+### Phase 3: Training Loop with Imbalance Handling
+- Objective: train every model with the shared configuration in section 3.
+- Deliverables: one best checkpoint per model, one training curve figure per model, and one val result row per model.
+- Acceptance criteria:
+  - Class-weighted loss is used for every model.
+  - Train loss, val loss, and val balanced accuracy are recorded every epoch.
+  - The saved checkpoint is the epoch with the highest val balanced accuracy.
 
-Use `X_dummy` to test that forward passes through [`CustomCNN`](file:///d:/F2026/DS2/Main%20Branch/model.py#L35) output logits of shape `(32, 7)` before executing training runs.
+### Phase 4: Checkpoint Evaluation
+- Objective: score each best checkpoint on val and, once, on test.
+- Deliverables: per model and split, one result row, one confusion matrix figure (counts and per-class recall), and one saved prediction array.
+- Acceptance criteria: evaluation uses the saved checkpoint, not the final training epoch, and the confusion matrices use canonical class order.
 
----
-
-## 4. Hardware Allocation and Evaluation Protocol
-
-### Hardware Allocation
-- Module C requires GPU acceleration.
-- Use cloud-based GPU runtimes (such as Google Colab T4 or V100 instances).
-- Training deep models locally on CPU workstations across 10015 RGB images will create severe runtime bottlenecks.
-
-### Split Evaluation Policy (Leakage Control)
-- Network training, learning rate schedules, and checkpoint selection occur strictly on `split_name="train"` and `split_name="val"`.
-- The held-out test split (`split_name="test"`) is frozen until Checkpoint G3 and evaluated once for final reporting.
-
----
-
-## 5. Development Phases
-
-### Phase 1: Custom CNN Architecture Design
-- Define [`CustomCNN`](file:///d:/F2026/DS2/Main%20Branch/model.py#L35) in [model.py](file:///d:/F2026/DS2/Main%20Branch/model.py).
-- Build stacked convolutional blocks: `Conv2d`, `BatchNorm2d`, `ReLU`, and `MaxPool2d`.
-- Apply `Dropout` (rates between 0.2 and 0.5) before the final fully connected layer to prevent overfitting on the imbalanced dataset.
-- Output raw unnormalized logits of dimension `(batch_size, NUM_CLASSES)`.
-
-### Phase 2: EfficientNetB0 Transfer Learning Pipeline
-- In [pretrained.py](file:///d:/F2026/DS2/Main%20Branch/pretrained.py), instantiate `torchvision.models.efficientnet_b0(weights=...)`.
-- Replace the final classifier layer:
-  ```python
-  model.classifier[1] = nn.Linear(model.classifier[1].in_features, NUM_CLASSES)
-  ```
-- Compare two transfer strategies:
-  1. Feature extraction: Freeze convolutional backbone parameters (`requires_grad = False`) and train only the head.
-  2. Fine-tuning: Train the entire network with a small learning rate (such as `1e-4`).
-
-### Phase 3: Training Loop and Class Imbalance Handling
-- Pass inverse-frequency training weights into the loss criterion:
-  ```python
-  weights_tensor = get_class_weights(as_tensor=True).to(device)
-  criterion = nn.CrossEntropyLoss(weight=weights_tensor)
-  ```
-- Implement `train_one_epoch` and `evaluate` in [model.py](file:///d:/F2026/DS2/Main%20Branch/model.py).
-- Track validation balanced accuracy per epoch and save best checkpoints (`.pt`) to `models/deep/`.
-
-### Phase 4: Training Curves and Error Analysis
-- Record training loss, validation loss, and validation balanced accuracy across epochs.
-- Implement `plot_training_curves` to export loss and accuracy curves to `figures/`.
-- Export confusion matrix heatmaps for the best custom CNN and fine-tuned EfficientNetB0 models.
-- Append final run metrics to [results.csv](file:///d:/F2026/DS2/Main%20Branch/results.csv) via [`log_deep_result`](file:///d:/F2026/DS2/Main%20Branch/model.py#L19).
+### Phase 5: Error Analysis
+- Objective: explain where each model fails, with attention to the malignant classes `mel` and `bcc`.
+- Deliverable: per-class recall from the confusion matrices and saved predictions, used for the report discussion.
 
 ---
 
-## 6. Deliverables Checklist
+## 5. Interface Contracts
 
-- [done] [model.py](file:///d:/F2026/DS2/Main%20Branch/model.py) (Custom CNN) fully implemented with training loops.
-- [done] [pretrained.py](file:///d:/F2026/DS2/Main%20Branch/pretrained.py) (EfficientNetB0) fully implemented for transfer learning.
-- [done] Saved model checkpoint files (`.pt`) stored in `models/deep/`.
-- [done] Populated benchmark rows in [results.csv](file:///d:/F2026/DS2/Main%20Branch/results.csv) under `module="C"`.
-- [done] Training loss/accuracy curves and confusion matrix heatmaps saved to `figures/`.
-- [done] Deep learning methodology, architecture specifications, and results analysis documented in [readme.md](file:///d:/F2026/DS2/Main%20Branch/readme.md) and benchmark logs.
+| Interface | Role |
+|---|---|
+| Command line | Train or evaluate each model, select the evaluation split, toggle the backbone freeze. Exact commands are in the [readme](../readme.md). |
+| [`train_and_evaluate`](../model.py) | Shared training loop: takes a model, a name, a config label, and train and val loaders, and returns a summary with the best epoch, best val metrics, and checkpoint path |
+| [`evaluation_checkpoint`](../model.py) | Loads a saved checkpoint, scores one split, and writes the result row, confusion matrix, and predictions |
+| [`log_deep_result`](../model.py) | Writes one row to `results.csv` per model and config, updating the existing row on re-runs |
+
+---
+
+## 6. Outputs
+
+| Artifact | Location |
+|---|---|
+| Best checkpoints | `models/deep/{model}_{config}_best.pt` |
+| Training curves | `figures/deep/training_curves/training_curves_{custom_cnn_cosine, efficientnet_b0_frozen, efficientnet_b0_unfrozen}.png` (`DEEP_CURVES_DIR`) |
+| Confusion matrices | `figures/deep/confusion_matrices/cm_{custom_cnn, efficientnet_b0_frozen, efficientnet_b0_unfrozen}_{val,test}.png` (`DEEP_CM_DIR`) |
+| Prediction arrays | `results/predictions/{model}_{config}_{split}_preds.npz` holding `y_true` and `y_pred` (`PREDICTIONS_DIR`) |
+| Result rows | [results.csv](../results.csv), module `C`, config `{config}_val` or `{config}_test` |
+
+Config labels encode the reproducing settings: `adamw_lr0.001_BatchSize32_ep35_cosine1cycle` for the Custom CNN, and `backbone_{frozen,unfrozen}_lr0.0001_batchSize32` for EfficientNetB0.
+
+---
+
+## 7. Evaluation Policy
+
+- Training, learning rate scheduling, early stopping, and checkpoint selection use the train and val splits only.
+- The test split is used once, for the final checkpoint of each model.
+
+---
+
+## 8. Success Targets
+
+- Exceed classical baseline performance across all seven diagnostic categories.
+- Balanced accuracy above 70 percent on held-out splits.
+- Recall above 75 percent on `mel` and on `bcc`, the malignant classes where false negatives matter most.
+
+---
+
+## 9. Tuning History (Custom CNN)
+
+The reported Custom CNN result comes from the third tuning stage. The first two stages are kept as historical evidence of the tuning process. The current code cannot reproduce them, because its optimizer and schedule are fixed to the stage 3 settings.
+
+| Stage | Settings | Record | Reproducible with current code |
+|---|---|---|---|
+| 1. Untuned | Adam, learning rate 1e-3, reduce-on-plateau schedule (factor 0.3, patience 3), early stopping patience 7, single dropout 0.25 before a direct 7-class output, 15 epochs, batch size 32 | `results.csv` row `default_adam_lr0.001_BatchSize32_ep15`, figure `training_curves_custom_cnn_untuned.png` | No |
+| 2. AdamW | AdamW, learning rate 1e-3, batch size 32, 35 epochs, no cosine schedule. Other settings were not committed and are unknown. | Checkpoint `Custom_CNN_adamw_lr0.001_BatchSize32_ep35_best.pt`, figure `training_curves_custom_cnn_adamw.png`, no `results.csv` row | No |
+| 3. AdamW + cosine | Section 3 reference configuration | `results.csv` rows `..._cosine1cycle_val` and `..._cosine1cycle_test` | Yes |
+
+---
+
+## 10. Known Limitations
+
+- Frozen backbone and batch normalization: the frozen variant disables gradients for backbone weights, but the backbone's batch normalization layers stay in training mode during training. Their running mean and variance therefore adapt to HAM10000. The frozen variant is a frozen-weights feature extractor, not a fully fixed one, and its results should be read that way.
+- Row runtime meaning: training writes the `_val` row with total training time. A later checkpoint evaluation on val overwrites that row with evaluation time. Reported `_val` and `_test` runtimes are evaluation times.
+- The test-once rule is a policy, not a safeguard. Re-running a test evaluation overwrites its row, confusion matrix, and predictions.
+- Test predictions for the frozen EfficientNetB0 are not in `results/predictions/`. Re-running its test evaluation regenerates them, but that counts as a second use of the test split.

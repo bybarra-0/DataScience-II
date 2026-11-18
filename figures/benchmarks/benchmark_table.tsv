@@ -1,0 +1,9 @@
+Model Tier	Model Name	Balanced Acc	Macro F1	BCC Recall	Latency
+Baseline	Naive Majority	0.1429	0.1153	0.0000	<0.001 s
+Classical (PCA)	KNN (Tuned)	0.1819	0.1829	0.0390	0.78 s
+Classical (PCA)	Random Forest (Tuned)	0.2952	0.2685	0.4026	21.84 s
+Classical (PCA)	Logistic Regression (Tuned)	0.3108	0.2149	0.3506	37.74 s
+Classical (PCA)	SVM (Tuned)	0.3244	0.2750	0.3117	66.97 s
+Deep Learning	EfficientNetB0 (Frozen)	0.5217	0.4068	0.5325	17.04 s
+Deep Learning	Custom CNN (Scratch, 35ep)	0.6162	0.4599	0.4805	19.54 s
+Deep Learning	EfficientNetB0 (Fine-Tuned)	0.8023	0.6851	0.8701	20.42 s
